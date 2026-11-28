@@ -1,0 +1,84 @@
+name: Build APK từ file zip
+
+# Cách dùng: đưa file .zip dự án (vd AmLich1_5.zip) lên gốc repo, KHÔNG cần giải nén.
+# Workflow tự giải nén, build và đăng APK vào mục Releases để tải thẳng trên điện thoại.
+on:
+  push:
+    paths: [ '*.zip' ]          # mỗi lần đưa zip mới lên là tự build
+  workflow_dispatch:             # hoặc bấm chạy tay
+    inputs:
+      zip_name:
+        description: 'Tên file zip (để trống = lấy file zip mới nhất theo tên)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write                # để tạo Release
+
+concurrency:
+  group: build-zip
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Giải nén file zip
+        id: unzip
+        run: |
+          ZIP="${{ github.event.inputs.zip_name }}"
+          if [ -z "$ZIP" ]; then ZIP=$(ls -1 *.zip 2>/dev/null | sort -V | tail -n1); fi
+          if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
+            echo "::error::Không thấy file .zip ở thư mục gốc repo"; exit 1
+          fi
+          echo "Dùng file: $ZIP"
+          rm -rf _src && mkdir _src
+          unzip -q "$ZIP" -d _src
+          GRADLEW=$(find _src -maxdepth 3 -name gradlew | head -n1)
+          if [ -z "$GRADLEW" ]; then
+            echo "::error::Trong zip không có gradlew"; exit 1
+          fi
+          echo "dir=$(dirname "$GRADLEW")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK
+        working-directory: ${{ steps.unzip.outputs.dir }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Đặt tên APK theo phiên bản
+        id: apk
+        working-directory: ${{ steps.unzip.outputs.dir }}
+        run: |
+          VER=$(grep -oP 'versionName "\K[^"]+' app/build.gradle)
+          CODE=$(grep -oP 'versionCode \K[0-9]+' app/build.gradle)
+          NAME="AmLich-v${VER}-build${CODE}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/$NAME"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AmLich-apk
+          path: ${{ steps.apk.outputs.name }}
+          if-no-files-found: error
+
+      # Release cho phép chạm vào file .apk để tải và cài thẳng trên điện thoại
+      - name: Đăng APK lên Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: AmLich ${{ steps.apk.outputs.name }}
+          files: ${{ steps.apk.outputs.name }}
+          make_latest: true
