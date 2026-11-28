@@ -48,7 +48,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      # Runner ubuntu-latest đã có sẵn Android SDK; chỉ cần chấp nhận license
+      # (bước setup-android@v3 bị lỗi "Failed to find package 'tools'" nên đã bỏ)
+      - name: Chấp nhận license Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - uses: gradle/actions/setup-gradle@v4
 
